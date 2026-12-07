@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Flow 捷徑</string>
+    <string name="tile_focus_label">專注模式</string>
+    <string name="zen_rule_type_name">Flow 專注桌布模式</string>
+    <string name="pixel_focus_listener_label">Flow 專注桌布即時同步 (Pixel 模式與數位健康)</string>
+</resources>

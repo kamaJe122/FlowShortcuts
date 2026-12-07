@@ -1,0 +1,77 @@
+name: Build & Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release Tag (例如 v1.2.0-b3)'
+        required: true
+        default: 'v1.2.0-b3'
+      release_title:
+        description: 'Release Title (例如 Flow 捷徑 v1.2.0)'
+        required: true
+        default: 'Flow 捷徑 v1.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.FLOWSHORTCUTS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > flowshortcuts-release.jks
+          fi
+
+      - name: Build Signed Release APK
+        env:
+          FLOWSHORTCUTS_STORE_PASS: ${{ secrets.FLOWSHORTCUTS_STORE_PASS }}
+          FLOWSHORTCUTS_KEY_ALIAS: ${{ secrets.FLOWSHORTCUTS_KEY_ALIAS }}
+          FLOWSHORTCUTS_KEY_PASS: ${{ secrets.FLOWSHORTCUTS_KEY_PASS }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk FlowShortcuts.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag_name || github.ref_name }}"
+          CLEAN_VER="${TAG%-b*}"
+          TITLE="${{ github.event.inputs.release_title }}"
+          if [ -z "$TITLE" ]; then
+            TITLE="Flow 捷徑 ${CLEAN_VER}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" FlowShortcuts.apk --clobber
+          elif [ -f RELEASE_NOTES.md ]; then
+            gh release create "$TAG" FlowShortcuts.apk \
+              --title "$TITLE" \
+              --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" FlowShortcuts.apk \
+              --title "$TITLE" \
+              --generate-notes
+          fi

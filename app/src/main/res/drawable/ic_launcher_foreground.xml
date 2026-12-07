@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bottom stacked layer (Teal/Blue) -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M54,48 L80,63 L54,78 L28,63 Z" />
+    <!-- Top stacked layer (Coral/Violet) -->
+    <path
+        android:fillColor="#A855F7"
+        android:pathData="M54,30 L80,45 L54,60 L28,45 Z" />
+    <!-- Highlight overlap -->
+    <path
+        android:fillColor="#F472B6"
+        android:pathData="M54,48 L67,55.5 L54,60 L41,55.5 Z" />
+</vector>
