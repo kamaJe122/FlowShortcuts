@@ -233,6 +233,8 @@ data class SystemModeMapping(
 data class AppPersistedState(
     val activeFocusModeId: String = "default",
     val syncWithSystemDnd: Boolean = true,
+    /** 當 Pixel 原生自建模式或一般勿擾開啟（未帶獨立 ZenRule ID）時，預設自動套用的專注桌布模式 ID */
+    val systemDndFallbackFocusModeId: String = "work",
     /** 是否將 App 內的專注模式自動註冊嵌入至 Pixel / Android 原生「模式 (Modes)」控制中心選單 */
     val embedModesInAndroidSystem: Boolean = true,
     val backgroundMonitorEnabled: Boolean = false,

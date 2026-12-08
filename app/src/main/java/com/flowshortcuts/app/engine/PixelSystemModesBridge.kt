@@ -21,7 +21,7 @@ import com.flowshortcuts.app.model.FocusMode
 import com.flowshortcuts.app.model.SystemModeMapping
 
 /**
- * Google Pixel / 原生 Android (尤指 Android 14 / 15「模式 Modes」) 雙向即時同步橋接器：
+ * Google Pixel / 原生 Android (Android 14 / 15 / 16「模式 Modes」) 雙向即時同步橋接器：
  * 1. 將 Flow 捷徑內的專注模式以 AutomaticZenRule 直接註冊進 Android 系統內建「模式」清單與下拉控制中心。
  * 2. App 內切換專注模式時，透過 setAutomaticZenRuleState 即時點亮 Pixel 系統控制中心的對應模式。
  * 3. 使用者在 Pixel 控制中心點開/關閉「模式」時，透過 ACTION_AUTOMATIC_ZEN_RULE_STATUS_CHANGED 與
@@ -41,7 +41,7 @@ object PixelSystemModesBridge {
 
     /**
      * 將所有勾選 embedInSystemModes 的專注模式同步註冊/更新至 Android 系統「模式 (Modes)」選單。
-     * @return 成功嵌入系統模式選單的數量
+     * 每個專注模式皆獨立容錯保護，絕不因單一規則失敗而中斷整批同步。
      */
     suspend fun syncModesToAndroidSystem(context: Context): Result<Int> {
         val appContext = context.applicationContext
@@ -50,13 +50,14 @@ object PixelSystemModesBridge {
         }
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!nm.isNotificationPolicyAccessGranted) {
-            return Result.failure(SecurityException("請先授予「勿擾 / 模式存取權」即可嵌入 Pixel 系統模式清單"))
+            return Result.failure(SecurityException("請先授予「模式 / 勿擾存取權」即可嵌入 Pixel 系統模式清單"))
         }
 
         return runCatching {
             val repo = AppRepository.getInstance(appContext)
             val state = repo.getSnapshot()
-            val existingSystemRules: Map<String, AutomaticZenRule> = nm.automaticZenRules ?: emptyMap()
+            val existingSystemRules: Map<String, AutomaticZenRule> =
+                runCatching { nm.automaticZenRules }.getOrNull() ?: emptyMap()
 
             if (!state.embedModesInAndroidSystem) {
                 existingSystemRules.keys.forEach { ruleId ->
@@ -68,16 +69,19 @@ object PixelSystemModesBridge {
                 return@runCatching 0
             }
 
-            // 建立 conditionUri -> existingRuleId 對照表，避免重複新增
-            val uriToRuleId = mutableMapOf<String, String>()
+            // 建立 conditionUri 與名稱對照表，清理先前未寫回 ID 的殘留重複規則
+            val uriToRuleIds = mutableMapOf<String, MutableList<String>>()
             existingSystemRules.forEach { (ruleId, rule) ->
-                rule?.conditionId?.toString()?.let { uriStr ->
-                    uriToRuleId[uriStr] = ruleId
+                val uriStr = rule?.conditionId?.toString()
+                if (!uriStr.isNullOrBlank()) {
+                    uriToRuleIds.getOrPut(uriStr) { mutableListOf() }.add(ruleId)
                 }
             }
 
             val validConditionUris = mutableSetOf<String>()
+            val keptRuleIds = mutableSetOf<String>()
             var syncedCount = 0
+            val errors = mutableListOf<String>()
 
             val updatedModes = state.focusModes.map { mode ->
                 if (mode.isBuiltInDefault || !mode.embedInSystemModes) {
@@ -88,20 +92,33 @@ object PixelSystemModesBridge {
                 } else {
                     val condUri = buildConditionUri(appContext, mode.id)
                     validConditionUris += condUri.toString()
-                    val zenRule = buildZenRule(appContext, mode, condUri)
 
+                    val matchingIds = uriToRuleIds[condUri.toString()].orEmpty()
                     val existingId = mode.systemZenRuleId?.takeIf { existingSystemRules.containsKey(it) }
-                        ?: uriToRuleId[condUri.toString()]
+                        ?: matchingIds.firstOrNull()
 
-                    val finalRuleId = if (existingId != null) {
-                        val ok = runCatching { nm.updateAutomaticZenRule(existingId, zenRule) }
-                            .getOrDefault(false)
-                        if (ok) existingId else nm.addAutomaticZenRule(zenRule)
-                    } else {
-                        nm.addAutomaticZenRule(zenRule)
+                    // 移除同一個 conditionUri 的多餘重複規則
+                    matchingIds.filter { it != existingId }.forEach { dupId ->
+                        runCatching { nm.removeAutomaticZenRule(dupId) }
                     }
 
-                    if (!finalRuleId.isNullOrBlank()) syncedCount++
+                    val ruleResult = runCatching {
+                        val primaryRule = buildZenRule(appContext, mode, condUri, minimalFallback = false)
+                        upsertSingleRule(nm, existingId, primaryRule)
+                    }.recoverCatching {
+                        val fallbackRule = buildZenRule(appContext, mode, condUri, minimalFallback = true)
+                        upsertSingleRule(nm, existingId, fallbackRule)
+                    }
+
+                    val finalRuleId = ruleResult.getOrElse { err ->
+                        errors += "${mode.name}: ${err.message}"
+                        null
+                    }
+
+                    if (!finalRuleId.isNullOrBlank()) {
+                        syncedCount++
+                        keptRuleIds += finalRuleId
+                    }
                     mode.copy(systemZenRuleId = finalRuleId)
                 }
             }
@@ -109,15 +126,54 @@ object PixelSystemModesBridge {
             // 清理已被刪除的舊模式規則
             existingSystemRules.forEach { (ruleId, rule) ->
                 val uriStr = rule?.conditionId?.toString().orEmpty()
-                if (uriStr.contains("${appContext.packageName}/focus/") && uriStr !in validConditionUris) {
+                if (ruleId !in keptRuleIds &&
+                    (uriStr.contains("${appContext.packageName}/focus/") || uriStr !in validConditionUris)
+                ) {
                     runCatching { nm.removeAutomaticZenRule(ruleId) }
                 }
             }
 
-            repo.updateState { it.copy(focusModes = updatedModes) }
+            // 自動修正先前預設誤填「遊戲,開車」的自訂對應規則
+            val cleanedMappings = state.systemModeMappings.map { m ->
+                if (m.keywordsCsv == "遊戲,開車" && m.label != "自訂手機模式對應" && m.label.isNotBlank()) {
+                    val targetName = updatedModes.firstOrNull { it.id == m.targetFocusModeId }?.name
+                    val newKw = listOfNotNull(m.label.trim(), targetName?.trim())
+                        .distinct()
+                        .joinToString(",")
+                    m.copy(keywordsCsv = newKw)
+                } else {
+                    m
+                }
+            }
+
+            repo.updateState {
+                it.copy(
+                    focusModes = updatedModes,
+                    systemModeMappings = cleanedMappings
+                )
+            }
+
+            if (errors.isNotEmpty()) {
+                repo.recordSystemSignal("部分模式同步提示：${errors.joinToString("; ")}")
+            }
+
             pushActiveModeStateToSystem(appContext, state.activeFocusModeId)
             syncedCount
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun upsertSingleRule(
+        nm: NotificationManager,
+        existingId: String?,
+        zenRule: AutomaticZenRule
+    ): String? {
+        if (existingId != null) {
+            val updated = runCatching { nm.updateAutomaticZenRule(existingId, zenRule) }
+                .getOrDefault(false)
+            if (updated) return existingId
+        }
+        return nm.addAutomaticZenRule(zenRule)
     }
 
     /**
@@ -157,7 +213,6 @@ object PixelSystemModesBridge {
 
     /**
      * 處理來自 Pixel 系統控制中心點選「模式」時的廣播 (ACTION_AUTOMATIC_ZEN_RULE_STATUS_CHANGED)。
-     * 即使 App 完全沒在背景執行，Android 系統也會直接喚醒 Receiver 進入此方法秒換桌布！
      */
     suspend fun handleSystemZenRuleStatusChanged(
         context: Context,
@@ -175,7 +230,7 @@ object PixelSystemModesBridge {
 
         val matchedMode = findFocusModeForRuleId(nm, state.focusModes, ruleId)
         val label = matchedMode?.name ?: runCatching { nm.getAutomaticZenRule(ruleId)?.name }.getOrNull() ?: ruleId
-        repo.recordSystemSignal("Pixel 系統模式切換：$label (狀態碼=$status)")
+        repo.recordSystemSignal("Pixel 系統模式切換：$label (狀態=$status)")
 
         when (status) {
             NotificationManager.AUTOMATIC_RULE_STATUS_ACTIVATED -> {
@@ -188,7 +243,6 @@ object PixelSystemModesBridge {
                         applyRawDndFilter = false
                     )
                 } else if (matchedMode == null) {
-                    // 若為其他系統規則名稱，嘗試用關鍵字對應表匹配
                     matchTextToMappingAndApply(
                         context = appContext,
                         signalText = label,
@@ -203,7 +257,6 @@ object PixelSystemModesBridge {
             NotificationManager.AUTOMATIC_RULE_STATUS_DISABLED,
             NotificationManager.AUTOMATIC_RULE_STATUS_REMOVED -> {
                 if (matchedMode != null && state.activeFocusModeId == matchedMode.id) {
-                    // 檢查是否還有另一個嵌入模式處於開啟狀態，否則立刻還原「日常預設」桌布
                     val anotherActive = findCurrentlyActiveEmbeddedMode(nm, state.focusModes, excludeId = matchedMode.id)
                     FocusModeManager.activateFocusMode(
                         context = appContext,
@@ -222,7 +275,7 @@ object PixelSystemModesBridge {
     }
 
     /**
-     * 由 NotificationListenerService.onInterruptionFilterChanged 即時呼叫，雙重保障 0 漏接。
+     * 由 NotificationListenerService 與 AutomationMonitorService 共同呼叫的即時勿擾/模式變化處理。
      */
     suspend fun onSystemInterruptionFilterChanged(context: Context, currentFilter: Int) {
         val elapsedSinceAppDnd = SystemClock.elapsedRealtime() - FocusModeManager.lastAppDndChangeElapsedMs
@@ -234,11 +287,12 @@ object PixelSystemModesBridge {
         val state = repo.getSnapshot()
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        // 1. 優先檢查是否有某一個嵌入 Pixel 系統的專注模式正處於 STATE_TRUE
+        // 1. 優先檢查是否有某一個由 Flow 嵌入 Pixel 系統的專注模式正處於 STATE_TRUE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && nm.isNotificationPolicyAccessGranted) {
             val activeEmbedded = findCurrentlyActiveEmbeddedMode(nm, state.focusModes, excludeId = null)
             if (activeEmbedded != null) {
                 if (state.activeFocusModeId != activeEmbedded.id) {
+                    repo.recordSystemSignal("Pixel 系統模式啟用：${activeEmbedded.name}")
                     FocusModeManager.activateFocusMode(
                         context = appContext,
                         focusModeId = activeEmbedded.id,
@@ -251,37 +305,40 @@ object PixelSystemModesBridge {
             }
         }
 
-        // 2. 若無特定嵌入規則啟用，依「系統勿擾雙向同步」開關決定是否連動
+        // 2. 若開啟的是「Pixel 系統內建自建模式 / 一般請勿打擾」(Android 不對外公開其他套件模式名稱，但會變更 InterruptionFilter)
         if (!state.syncWithSystemDnd) return
 
         val systemDndIsActive = currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
             currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
 
         if (systemDndIsActive && state.activeFocusModeId == "default") {
-            val preferredMode = if (currentFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
-                // Pixel 就寢時間預設為僅允許鬧鐘 -> 優先對應睡眠模式！
-                state.focusModes.firstOrNull { it.id == "sleep" }
-                    ?: state.focusModes.firstOrNull { !it.isBuiltInDefault && it.dndMode == DndFilterMode.ALARMS }
-            } else {
-                null
-            } ?: state.focusModes.firstOrNull {
-                !it.isBuiltInDefault && it.dndMode != DndFilterMode.ALL && it.dndMode != DndFilterMode.UNCHANGED
+            val userFallbackMode = state.focusModes.firstOrNull {
+                !it.isBuiltInDefault && it.id == state.systemDndFallbackFocusModeId
             }
+            val preferredMode = if (currentFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS &&
+                state.systemDndFallbackFocusModeId == "work"
+            ) {
+                state.focusModes.firstOrNull { it.id == "sleep" } ?: userFallbackMode
+            } else {
+                userFallbackMode
+            } ?: state.focusModes.firstOrNull { !it.isBuiltInDefault }
 
             if (preferredMode != null) {
+                repo.recordSystemSignal("偵測到 Pixel 系統勿擾/自建模式開啟 → 套用「${preferredMode.name}」")
                 FocusModeManager.activateFocusMode(
                     context = appContext,
                     focusModeId = preferredMode.id,
-                    source = "Pixel 控制中心勿擾即時同步",
+                    source = "Pixel 控制中心模式/勿擾同步",
                     pushToSystemZenRules = false,
                     applyRawDndFilter = false
                 )
             }
         } else if (!systemDndIsActive && state.activeFocusModeId != "default") {
+            repo.recordSystemSignal("偵測到 Pixel 系統勿擾/模式關閉 → 自動還原日常桌布")
             FocusModeManager.activateFocusMode(
                 context = appContext,
                 focusModeId = "default",
-                source = "Pixel 控制中心關閉勿擾自動還原",
+                source = "Pixel 控制中心關閉模式自動還原",
                 pushToSystemZenRules = false,
                 applyRawDndFilter = false
             )
@@ -289,7 +346,7 @@ object PixelSystemModesBridge {
     }
 
     /**
-     * 將 Google 數位健康 (com.google.android.apps.wellbeing) 或系統模式通知文字比對關鍵字對應表，即時切換桌布！
+     * 將 Google 數位健康 (com.google.android.apps.wellbeing) 或系統模式通知文字比對關鍵字對應表（含規則名稱與目標專注名稱），即時切換桌布！
      */
     suspend fun matchTextToMappingAndApply(
         context: Context,
@@ -312,9 +369,25 @@ object PixelSystemModesBridge {
                         .any { pkg -> packageName.equals(pkg, ignoreCase = true) }
                 if (!pkgAllowed) return@firstOrNull false
 
-                val keywords = mapping.keywordsCsv.split(",")
+                val targetModeName = state.focusModes
+                    .firstOrNull { it.id == mapping.targetFocusModeId }
+                    ?.name
+                    .orEmpty()
+
+                val effectiveCsv = if (mapping.keywordsCsv == "遊戲,開車" && mapping.label != "自訂手機模式對應") {
+                    ""
+                } else {
+                    mapping.keywordsCsv
+                }
+
+                val keywords = (
+                    effectiveCsv.split(",") +
+                        listOf(mapping.label, targetModeName)
+                    )
                     .map { it.trim() }
-                    .filter { it.isNotEmpty() }
+                    .filter { it.length >= 2 }
+                    .distinct()
+
                 keywords.any { kw -> signalText.contains(kw, ignoreCase = true) }
             } ?: return false
 
@@ -377,43 +450,58 @@ object PixelSystemModesBridge {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !nm.isNotificationPolicyAccessGranted) {
             return null
         }
+        val existingRules = runCatching { nm.automaticZenRules }.getOrNull() ?: emptyMap()
         return modes.firstOrNull { mode ->
             if (mode.isBuiltInDefault || mode.id == excludeId) return@firstOrNull false
-            val rid = mode.systemZenRuleId ?: return@firstOrNull false
+            val rid = mode.systemZenRuleId
+                ?: existingRules.entries.firstOrNull {
+                    it.value?.conditionId?.lastPathSegment == mode.id
+                }?.key
+                ?: return@firstOrNull false
             val ruleState = runCatching { nm.getAutomaticZenRuleState(rid) }
                 .getOrDefault(Condition.STATE_FALSE)
             ruleState == Condition.STATE_TRUE
         }
     }
 
+    /**
+     * 注意：Android NotificationManagerService 規定 AutomaticZenRule 的 interruptionFilter
+     * 不可為 INTERRUPTION_FILTER_ALL (否則會拋出 IllegalArgumentException)！
+     * 因此當模式設定為「允許所有通知 (ALL)」時，使用 INTERRUPTION_FILTER_PRIORITY 搭配全放行 ZenPolicy，
+     * 即可既合法嵌入 Pixel 系統「模式」選單，又不阻擋任何來電與訊息通知！
+     */
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun buildZenRule(
         context: Context,
         mode: FocusMode,
-        condUri: Uri
+        condUri: Uri,
+        minimalFallback: Boolean
     ): AutomaticZenRule {
         val configComponent = ComponentName(context, MainActivity::class.java)
-        val filter = interruptionFilterFor(mode.dndMode)
-        val policy = zenPolicyFor(mode.dndMode)
+        val filter = zenRuleSafeInterruptionFilter(mode.dndMode)
+        val policy = zenPolicyForRule(mode.dndMode)
 
-        return if (Build.VERSION.SDK_INT >= 35) {
+        return if (Build.VERSION.SDK_INT >= 35 && !minimalFallback) {
             val effects = ZenDeviceEffects.Builder()
                 .setShouldDisplayGrayscale(mode.pixelGrayscale)
                 .setShouldDimWallpaper(mode.pixelDimWallpaper)
                 .setShouldUseNightMode(mode.pixelDarkTheme)
                 .build()
 
-            AutomaticZenRule.Builder(mode.name, condUri)
+            val builder = AutomaticZenRule.Builder(mode.name, condUri)
                 .setConfigurationActivity(configComponent)
                 .setInterruptionFilter(filter)
-                .setZenPolicy(policy)
                 .setDeviceEffects(effects)
                 .setType(zenRuleTypeFor(mode))
-                .setIconResId(R.drawable.ic_tile_focus)
+                .setIconResId(R.drawable.ic_zen_mode)
                 .setTriggerDescription("Flow 捷徑自動換桌布 • ${mode.dndMode.label}")
                 .setManualInvocationAllowed(true)
                 .setEnabled(true)
-                .build()
+
+            if (policy != null) {
+                builder.setZenPolicy(policy)
+            }
+            builder.build()
         } else {
             AutomaticZenRule(
                 mode.name,
@@ -421,25 +509,38 @@ object PixelSystemModesBridge {
                 configComponent,
                 condUri,
                 policy,
-                filter,
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY,
                 true
             )
         }
     }
 
-    private fun interruptionFilterFor(dnd: DndFilterMode): Int = when (dnd) {
-        DndFilterMode.ALL, DndFilterMode.UNCHANGED -> NotificationManager.INTERRUPTION_FILTER_ALL
+    private fun zenRuleSafeInterruptionFilter(dnd: DndFilterMode): Int = when (dnd) {
+        // Android 規定 AutomaticZenRule 不可傳入 FILTER_ALL，改用 FILTER_PRIORITY + 全開放 ZenPolicy
+        DndFilterMode.ALL, DndFilterMode.UNCHANGED -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
         DndFilterMode.PRIORITY -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
         DndFilterMode.ALARMS -> NotificationManager.INTERRUPTION_FILTER_ALARMS
         DndFilterMode.NONE -> NotificationManager.INTERRUPTION_FILTER_NONE
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun zenPolicyFor(dnd: DndFilterMode): ZenPolicy {
-        val builder = ZenPolicy.Builder()
+    private fun zenPolicyForRule(dnd: DndFilterMode): ZenPolicy? {
         return when (dnd) {
-            DndFilterMode.ALL, DndFilterMode.UNCHANGED -> builder.allowAllSounds().showAllVisualEffects().build()
-            DndFilterMode.PRIORITY -> builder
+            DndFilterMode.ALL, DndFilterMode.UNCHANGED -> ZenPolicy.Builder()
+                .allowAllSounds()
+                .showAllVisualEffects()
+                .allowCalls(ZenPolicy.PEOPLE_TYPE_ANYONE)
+                .allowMessages(ZenPolicy.PEOPLE_TYPE_ANYONE)
+                .allowConversations(ZenPolicy.CONVERSATION_SENDERS_ANYONE)
+                .allowReminders(true)
+                .allowEvents(true)
+                .allowAlarms(true)
+                .allowMedia(true)
+                .allowSystem(true)
+                .allowRepeatCallers(true)
+                .build()
+
+            DndFilterMode.PRIORITY -> ZenPolicy.Builder()
                 .allowAlarms(true)
                 .allowMedia(true)
                 .allowCalls(ZenPolicy.PEOPLE_TYPE_STARRED)
@@ -447,14 +548,9 @@ object PixelSystemModesBridge {
                 .allowReminders(true)
                 .allowEvents(true)
                 .build()
-            DndFilterMode.ALARMS -> builder
-                .disallowAllSounds()
-                .allowAlarms(true)
-                .build()
-            DndFilterMode.NONE -> builder
-                .disallowAllSounds()
-                .hideAllVisualEffects()
-                .build()
+
+            // FILTER_ALARMS 與 FILTER_NONE 不附加自訂 ZenPolicy，避免 Android 系統校驗衝突
+            DndFilterMode.ALARMS, DndFilterMode.NONE -> null
         }
     }
 

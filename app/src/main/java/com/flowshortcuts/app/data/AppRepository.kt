@@ -140,6 +140,10 @@ class AppRepository private constructor(private val appContext: Context) {
         updateState { it.copy(syncWithSystemDnd = enabled) }
     }
 
+    suspend fun setSystemDndFallbackFocusModeId(focusModeId: String) {
+        updateState { it.copy(systemDndFallbackFocusModeId = focusModeId) }
+    }
+
     suspend fun setEmbedModesInAndroidSystem(enabled: Boolean) {
         updateState { it.copy(embedModesInAndroidSystem = enabled) }
     }

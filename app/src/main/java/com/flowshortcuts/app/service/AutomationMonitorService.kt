@@ -124,42 +124,16 @@ class AutomationMonitorService : Service() {
             }
 
             NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
-                // 排除 App 自己剛剛主動切換勿擾所產生的系統廣播 (2.5 秒防抖)
-                val elapsedSinceAppChange =
-                    SystemClock.elapsedRealtime() - FocusModeManager.lastAppDndChangeElapsedMs
-                if (elapsedSinceAppChange < 2500L) return
-
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val currentFilter = nm.currentInterruptionFilter
                 val systemDndIsActive = currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
                     currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
 
-                // 1. 若開啟「系統勿擾雙向連動專注桌布」
-                if (state.syncWithSystemDnd) {
-                    if (systemDndIsActive && state.activeFocusModeId == "default") {
-                        // 使用者手動從下拉選單打開勿擾 -> 自動切換至第一個設定為勿擾的專注模式 (預設為工作或睡眠)
-                        val matchMode = state.focusModes.firstOrNull {
-                            !it.isBuiltInDefault && (
-                                it.dndMode == DndFilterMode.PRIORITY ||
-                                    it.dndMode == DndFilterMode.ALARMS ||
-                                    it.dndMode == DndFilterMode.NONE
-                                )
-                        }
-                        if (matchMode != null) {
-                            FocusModeManager.activateFocusMode(
-                                context = applicationContext,
-                                focusModeId = matchMode.id,
-                                source = "系統勿擾雙向同步"
-                            )
-                        }
-                    } else if (!systemDndIsActive && state.activeFocusModeId != "default") {
-                        FocusModeManager.activateFocusMode(
-                            context = applicationContext,
-                            focusModeId = "default",
-                            source = "系統關閉勿擾同步還原"
-                        )
-                    }
-                }
+                // 1. 統一交由 PixelSystemModesBridge 同步嵌入模式或預設勿擾對應桌布
+                com.flowshortcuts.app.engine.PixelSystemModesBridge.onSystemInterruptionFilterChanged(
+                    context = applicationContext,
+                    currentFilter = currentFilter
+                )
 
                 // 2. 執行 SYSTEM_DND_CHANGED 自動化規則
                 state.automations.filter {

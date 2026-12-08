@@ -242,36 +242,63 @@ fun SettingsAndLogsScreen(
             }
         }
 
-        // 雙向系統勿擾同步開關
+        // 雙向系統勿擾同步開關 + 預設對應專注桌布選擇器
         item {
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Sync,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("控制中心一般勿擾開關雙向同步", fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "直接點選 Pixel 控制中心「請勿打擾」時自動套用專注桌布；關閉勿擾時自動還原日常桌布",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pixel 原生自建模式 / 一般勿擾雙向同步", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "若開啟的是你在 Pixel 系統另外自建的原生模式或「請勿打擾」，自動套用下方勾選的專注桌布；關閉時自動還原日常桌布",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.syncWithSystemDnd,
+                            onCheckedChange = { viewModel.setSyncSystemDnd(it) }
                         )
                     }
-                    Switch(
-                        checked = state.syncWithSystemDnd,
-                        onCheckedChange = { viewModel.setSyncSystemDnd(it) }
-                    )
+
+                    if (state.syncWithSystemDnd) {
+                        Text(
+                            text = "觸發時預設套用的專注桌布（可點選切換，例如選「東海高中」）：",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            state.focusModes.filterNot { it.isBuiltInDefault }.forEach { m ->
+                                FilterChip(
+                                    selected = state.systemDndFallbackFocusModeId == m.id,
+                                    onClick = { viewModel.setSystemDndFallbackMode(m.id) },
+                                    label = { Text(m.name) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -286,12 +313,12 @@ fun SettingsAndLogsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "手機內建模式 / 數位健康 ↔ 桌布對應表",
+                        text = "數位健康 / 通知關鍵字 ↔ 桌布對應表",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "當開啟 Pixel「數位健康專注模式」或「就寢模式」時，依關鍵字自動切換對應桌布",
+                        text = "當開啟「數位健康專注模式 / 就寢模式」等會發送狀態通知的模式時，自動依名稱與關鍵字切換對應桌布",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -299,8 +326,8 @@ fun SettingsAndLogsScreen(
                 FilledTonalButton(
                     onClick = {
                         editingMapping = SystemModeMapping(
-                            label = "自訂手機模式對應",
-                            keywordsCsv = "遊戲,開車",
+                            label = "",
+                            keywordsCsv = "",
                             packageFilterCsv = "",
                             targetFocusModeId = state.focusModes.firstOrNull { !it.isBuiltInDefault }?.id ?: "work"
                         )
@@ -565,10 +592,17 @@ private fun SystemModeMappingDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val cleanLabel = label.trim().ifBlank {
+                        focusModes.firstOrNull { it.id == targetFocusId }?.name ?: "自訂模式對應"
+                    }
+                    val targetName = focusModes.firstOrNull { it.id == targetFocusId }?.name.orEmpty()
+                    val cleanKw = keywordsCsv.trim().ifBlank {
+                        listOf(cleanLabel, targetName).filter { it.isNotBlank() }.distinct().joinToString(",")
+                    }
                     onSave(
                         initial.copy(
-                            label = label.trim().ifBlank { "自訂模式對應" },
-                            keywordsCsv = keywordsCsv.trim(),
+                            label = cleanLabel,
+                            keywordsCsv = cleanKw,
                             targetFocusModeId = targetFocusId,
                             revertOnEnd = revertOnEnd,
                             enabled = true

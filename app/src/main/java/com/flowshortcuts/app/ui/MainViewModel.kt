@@ -348,6 +348,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setSystemDndFallbackMode(focusModeId: String) {
+        viewModelScope.launch {
+            repo.setSystemDndFallbackFocusModeId(focusModeId)
+            val modeName = repo.getSnapshot().focusModes.firstOrNull { it.id == focusModeId }?.name ?: focusModeId
+            postMessage("已將 Pixel 一般勿擾 / 原生自建模式預設對應為「$modeName」桌布")
+        }
+    }
+
     fun setEmbedModesInSystem(enabled: Boolean) {
         viewModelScope.launch {
             repo.setEmbedModesInAndroidSystem(enabled)
