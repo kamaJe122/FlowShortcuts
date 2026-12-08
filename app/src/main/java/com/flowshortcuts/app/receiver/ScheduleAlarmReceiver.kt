@@ -42,6 +42,15 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                         }
                     }
 
+                    NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
+                    NotificationManager.ACTION_CONSOLIDATED_NOTIFICATION_POLICY_CHANGED -> {
+                        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        PixelSystemModesBridge.onSystemInterruptionFilterChanged(
+                            context = appContext,
+                            currentFilter = nm.currentInterruptionFilter
+                        )
+                    }
+
                     NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED -> {
                         // 使用者剛開啟「模式/勿擾存取權」時，自動將專注模式嵌入註冊進 Pixel 系統模式選單！
                         PixelSystemModesBridge.syncModesToAndroidSystem(appContext)

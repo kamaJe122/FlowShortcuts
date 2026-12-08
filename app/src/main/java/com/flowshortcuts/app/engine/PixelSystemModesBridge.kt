@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 object PixelSystemModesBridge {
 
     private val syncMutex = Mutex()
+    private val filterEventMutex = Mutex()
 
     @Volatile
     var lastAppZenPushElapsedMs: Long = 0L
@@ -92,7 +93,7 @@ object PixelSystemModesBridge {
             val errors = mutableListOf<String>()
 
             val updatedModes = state.focusModes.map { mode ->
-                if (mode.isBuiltInDefault || !mode.embedInSystemModes) {
+                if (mode.isBuiltInDefault || mode.isBuiltInPixelDnd || !mode.embedInSystemModes) {
                     mode.systemZenRuleId?.let { oldId ->
                         runCatching { nm.removeAutomaticZenRule(oldId) }
                     }
@@ -301,75 +302,71 @@ object PixelSystemModesBridge {
     }
 
     /**
-     * 由 NotificationListenerService 與 AutomationMonitorService 共同呼叫的即時勿擾/模式變化處理。
+     * 由 ScheduleAlarmReceiver (0 秒冷啟動)、NotificationListenerService 與 AutomationMonitorService 呼叫：
+     * 當使用者在 Pixel 控制中心點擊最上方的原生「⊖ 零打擾」按鈕時即時切換為「零打擾」專屬桌布，關閉時自動還原日常桌布！
      */
-    suspend fun onSystemInterruptionFilterChanged(context: Context, currentFilter: Int) {
-        val elapsedSinceAppDnd = SystemClock.elapsedRealtime() - FocusModeManager.lastAppDndChangeElapsedMs
-        val elapsedSinceZenPush = SystemClock.elapsedRealtime() - lastAppZenPushElapsedMs
-        if (elapsedSinceAppDnd < 2600L || elapsedSinceZenPush < 2600L) return
+    suspend fun onSystemInterruptionFilterChanged(context: Context, currentFilter: Int) =
+        filterEventMutex.withLock {
+            val elapsedSinceAppDnd = SystemClock.elapsedRealtime() - FocusModeManager.lastAppDndChangeElapsedMs
+            val elapsedSinceZenPush = SystemClock.elapsedRealtime() - lastAppZenPushElapsedMs
+            if (elapsedSinceAppDnd < 2600L || elapsedSinceZenPush < 2600L) return@withLock
 
-        val appContext = context.applicationContext
-        val repo = AppRepository.getInstance(appContext)
-        val state = repo.getSnapshot()
-        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val appContext = context.applicationContext
+            val repo = AppRepository.getInstance(appContext)
+            val state = repo.getSnapshot()
+            val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        // 1. 優先檢查是否有某一個由 Flow 嵌入 Pixel 系統的專注模式正處於 STATE_TRUE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && nm.isNotificationPolicyAccessGranted) {
-            val activeEmbedded = findCurrentlyActiveEmbeddedMode(nm, state.focusModes, excludeId = null)
-            if (activeEmbedded != null) {
-                if (state.activeFocusModeId != activeEmbedded.id) {
-                    repo.recordSystemSignal("Pixel 系統模式啟用：${activeEmbedded.name}")
+            // 1. 優先檢查是否有某一個由 Flow 嵌入 Pixel 系統的專注模式正處於 STATE_TRUE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && nm.isNotificationPolicyAccessGranted) {
+                val activeEmbedded = findCurrentlyActiveEmbeddedMode(nm, state.focusModes, excludeId = null)
+                if (activeEmbedded != null) {
+                    if (state.activeFocusModeId != activeEmbedded.id) {
+                        repo.recordSystemSignal("Pixel 系統模式啟用：${activeEmbedded.name}")
+                        FocusModeManager.activateFocusMode(
+                            context = appContext,
+                            focusModeId = activeEmbedded.id,
+                            source = "Pixel 系統模式即時連動",
+                            pushToSystemZenRules = false,
+                            applyRawDndFilter = false
+                        )
+                    }
+                    return@withLock
+                }
+            }
+
+            // 2. 無嵌入規則啟用時，即代表使用者點擊的是 Pixel 原生「⊖ 零打擾」按鈕（或原生自建模式）
+            if (!state.syncWithSystemDnd) return@withLock
+
+            val systemDndIsActive = currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+
+            if (systemDndIsActive) {
+                val preferredMode = state.focusModes.firstOrNull {
+                    !it.isBuiltInDefault && it.id == state.systemDndFallbackFocusModeId
+                } ?: state.focusModes.firstOrNull { it.isBuiltInPixelDnd }
+                    ?: state.focusModes.firstOrNull { !it.isBuiltInDefault }
+
+                if (preferredMode != null && state.activeFocusModeId != preferredMode.id) {
+                    repo.recordSystemSignal("偵測到 Pixel「⊖ 零打擾」開啟 → 套用「${preferredMode.name}」桌布")
                     FocusModeManager.activateFocusMode(
                         context = appContext,
-                        focusModeId = activeEmbedded.id,
-                        source = "Pixel 系統模式即時連動",
+                        focusModeId = preferredMode.id,
+                        source = "Pixel 控制中心「零打擾」同步",
                         pushToSystemZenRules = false,
                         applyRawDndFilter = false
                     )
                 }
-                return
-            }
-        }
-
-        // 2. 若開啟的是「Pixel 系統內建自建模式 / 一般請勿打擾」
-        if (!state.syncWithSystemDnd) return
-
-        val systemDndIsActive = currentFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
-            currentFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-
-        if (systemDndIsActive && state.activeFocusModeId == "default") {
-            val userFallbackMode = state.focusModes.firstOrNull {
-                !it.isBuiltInDefault && it.id == state.systemDndFallbackFocusModeId
-            }
-            val preferredMode = if (currentFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS &&
-                state.systemDndFallbackFocusModeId == "work"
-            ) {
-                state.focusModes.firstOrNull { it.id == "sleep" } ?: userFallbackMode
-            } else {
-                userFallbackMode
-            } ?: state.focusModes.firstOrNull { !it.isBuiltInDefault }
-
-            if (preferredMode != null) {
-                repo.recordSystemSignal("偵測到 Pixel 系統勿擾/自建模式開啟 → 套用「${preferredMode.name}」")
+            } else if (state.activeFocusModeId != "default") {
+                repo.recordSystemSignal("偵測到 Pixel「⊖ 零打擾」關閉 → 自動還原日常桌布")
                 FocusModeManager.activateFocusMode(
                     context = appContext,
-                    focusModeId = preferredMode.id,
-                    source = "Pixel 控制中心模式/勿擾同步",
+                    focusModeId = "default",
+                    source = "Pixel 控制中心關閉「零打擾」還原",
                     pushToSystemZenRules = false,
                     applyRawDndFilter = false
                 )
             }
-        } else if (!systemDndIsActive && state.activeFocusModeId != "default") {
-            repo.recordSystemSignal("偵測到 Pixel 系統勿擾/模式關閉 → 自動還原日常桌布")
-            FocusModeManager.activateFocusMode(
-                context = appContext,
-                focusModeId = "default",
-                source = "Pixel 控制中心關閉模式自動還原",
-                pushToSystemZenRules = false,
-                applyRawDndFilter = false
-            )
         }
-    }
 
     /**
      * 將 Google 數位健康 (com.google.android.apps.wellbeing) 或系統模式通知文字比對關鍵字對應表，即時切換桌布！

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.flowshortcuts.app.model.AppPersistedState
 import com.flowshortcuts.app.model.AutomationRule
+import com.flowshortcuts.app.model.DefaultSeeds
 import com.flowshortcuts.app.model.ExecutionLog
 import com.flowshortcuts.app.model.FocusMode
 import com.flowshortcuts.app.model.FocusSchedule
@@ -32,12 +33,29 @@ class AppRepository private constructor(private val appContext: Context) {
 
     val stateFlow: Flow<AppPersistedState> = appContext.appDataStore.data.map { prefs ->
         val raw = prefs[stateKey]
-        if (raw.isNullOrBlank()) {
+        val decoded = if (raw.isNullOrBlank()) {
             AppPersistedState()
         } else {
             runCatching { json.decodeFromString<AppPersistedState>(raw) }
                 .getOrElse { AppPersistedState() }
         }
+        ensureSystemBuiltIns(decoded)
+    }
+
+    private fun ensureSystemBuiltIns(state: AppPersistedState): AppPersistedState {
+        if (state.focusModes.any { it.id == "pixel_dnd" }) return state
+        val mutable = state.focusModes.toMutableList()
+        val insertIdx = (mutable.indexOfFirst { it.id == "default" } + 1).coerceIn(0, mutable.size)
+        mutable.add(insertIdx, DefaultSeeds.pixelDndFocusMode())
+        val nextFallback = if (state.systemDndFallbackFocusModeId == "work") {
+            "pixel_dnd"
+        } else {
+            state.systemDndFallbackFocusModeId
+        }
+        return state.copy(
+            focusModes = mutable,
+            systemDndFallbackFocusModeId = nextFallback
+        )
     }
 
     suspend fun getSnapshot(): AppPersistedState = stateFlow.first()
@@ -45,9 +63,10 @@ class AppRepository private constructor(private val appContext: Context) {
     suspend fun updateState(transform: (AppPersistedState) -> AppPersistedState): AppPersistedState {
         var updated = AppPersistedState()
         appContext.appDataStore.edit { prefs ->
-            val current = prefs[stateKey]?.let { raw ->
+            val currentRaw = prefs[stateKey]?.let { raw ->
                 runCatching { json.decodeFromString<AppPersistedState>(raw) }.getOrNull()
             } ?: AppPersistedState()
+            val current = ensureSystemBuiltIns(currentRaw)
             updated = transform(current)
             prefs[stateKey] = json.encodeToString(updated)
         }
@@ -71,7 +90,7 @@ class AppRepository private constructor(private val appContext: Context) {
     }
 
     suspend fun deleteFocusMode(modeId: String) {
-        if (modeId == "default") return
+        if (modeId == "default" || modeId == "pixel_dnd") return
         updateState { state ->
             val nextActive = if (state.activeFocusModeId == modeId) "default" else state.activeFocusModeId
             state.copy(

@@ -265,9 +265,9 @@ fun SettingsAndLogsScreen(
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Pixel 原生自建模式 / 一般勿擾雙向同步", fontWeight = FontWeight.Bold)
+                            Text("Pixel「⊖ 零打擾」按鈕雙向同步", fontWeight = FontWeight.Bold)
                             Text(
-                                text = "若開啟的是你在 Pixel 系統另外自建的原生模式或「請勿打擾」，自動套用下方勾選的專注桌布；關閉時自動還原日常桌布",
+                                text = "直接點擊 Pixel 控制中心最上方的原生「零打擾」按鈕時，自動套用下方勾選的專注桌布（預設為「零打擾」專屬桌布）；關閉零打擾時自動還原日常桌布",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -280,7 +280,7 @@ fun SettingsAndLogsScreen(
 
                     if (state.syncWithSystemDnd) {
                         Text(
-                            text = "觸發時預設套用的專注桌布（可點選切換，例如選「東海高中」）：",
+                            text = "點開 Pixel「零打擾」時要套用哪一組桌布：",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold

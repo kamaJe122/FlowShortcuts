@@ -581,7 +581,9 @@ private fun FocusModeRowCard(
                         append(WallpaperController.describeSource(mode.homeWallpaperUri))
                         append(" • ")
                         append(mode.dndMode.label)
-                        if (!mode.isBuiltInDefault && !mode.systemZenRuleId.isNullOrBlank()) {
+                        if (mode.isBuiltInPixelDnd) {
+                            append(" • 連動 Pixel「⊖ 零打擾」")
+                        } else if (!mode.isBuiltInDefault && !mode.systemZenRuleId.isNullOrBlank()) {
                             append(" • 已嵌入 Pixel 模式")
                         }
                     },
@@ -798,7 +800,11 @@ private fun FocusModeEditorSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = if (initialMode.isBuiltInDefault) "設定日常預設桌布與狀態" else "編輯專注模式與桌布",
+                text = when {
+                    initialMode.isBuiltInDefault -> "設定日常預設桌布與狀態"
+                    initialMode.isBuiltInPixelDnd -> "設定 Pixel「⊖ 零打擾」專屬桌布"
+                    else -> "編輯專注模式與桌布"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -807,7 +813,7 @@ private fun FocusModeEditorSheet(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("專注模式名稱") },
-                enabled = !initialMode.isBuiltInDefault,
+                enabled = !initialMode.isBuiltInDefault && !initialMode.isBuiltInPixelDnd,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -921,7 +927,20 @@ private fun FocusModeEditorSheet(
             }
 
             // Pixel 原生「模式 (Modes)」嵌入與 Android 15 視覺護眼連動
-            if (!initialMode.isBuiltInDefault) {
+            if (initialMode.isBuiltInPixelDnd) {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Text(
+                        text = "✅ 此模式已直接綁定 Pixel 控制中心最上方的原生「⊖ 零打擾」按鈕！\n在上方選好相簿照片或主題桌布並按儲存後，從 Pixel 控制中心開關「零打擾」就會 0 秒自動切換此桌布（關閉時自動還原日常預設桌布）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else if (!initialMode.isBuiltInDefault) {
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -1017,7 +1036,7 @@ private fun FocusModeEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!initialMode.isBuiltInDefault) {
+                if (!initialMode.isBuiltInDefault && !initialMode.isBuiltInPixelDnd) {
                     OutlinedButton(
                         onClick = onDelete,
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -1044,7 +1063,7 @@ private fun FocusModeEditorSheet(
                                 autoVolumePercent = if (enableAutoVolume) autoVolumeSlider.toInt() else null,
                                 onEnterShortcutId = onEnterShortcutId,
                                 onExitShortcutId = onExitShortcutId,
-                                embedInSystemModes = embedInSystemModes,
+                                embedInSystemModes = if (initialMode.isBuiltInPixelDnd) false else embedInSystemModes,
                                 pixelGrayscale = pixelGrayscale,
                                 pixelDimWallpaper = pixelDimWallpaper,
                                 pixelDarkTheme = pixelDarkTheme

@@ -100,6 +100,8 @@ data class FocusMode(
     val onEnterShortcutId: String? = null,
     val onExitShortcutId: String? = null,
     val isBuiltInDefault: Boolean = false,
+    /** 是否為直接綁定 Pixel 控制中心最上方原生「⊖ 零打擾」按鈕的內建連動模式 */
+    val isBuiltInPixelDnd: Boolean = false,
     /** 是否嵌入註冊至 Google Pixel / Android 系統原生的「模式 (Modes)」控制中心選單 */
     val embedInSystemModes: Boolean = true,
     /** Android NotificationManager 配發的 AutomaticZenRule ID */
@@ -233,8 +235,8 @@ data class SystemModeMapping(
 data class AppPersistedState(
     val activeFocusModeId: String = "default",
     val syncWithSystemDnd: Boolean = true,
-    /** 當 Pixel 原生自建模式或一般勿擾開啟（未帶獨立 ZenRule ID）時，預設自動套用的專注桌布模式 ID */
-    val systemDndFallbackFocusModeId: String = "work",
+    /** 當點選 Pixel 控制中心最上方原生「⊖ 零打擾」按鈕時，自動套用的專注桌布模式 ID（預設即為「零打擾」專屬桌布） */
+    val systemDndFallbackFocusModeId: String = "pixel_dnd",
     /** 是否將 App 內的專注模式自動註冊嵌入至 Pixel / Android 原生「模式 (Modes)」控制中心選單 */
     val embedModesInAndroidSystem: Boolean = true,
     val backgroundMonitorEnabled: Boolean = false,
@@ -248,6 +250,21 @@ data class AppPersistedState(
 )
 
 object DefaultSeeds {
+    fun pixelDndFocusMode(): FocusMode = FocusMode(
+        id = "pixel_dnd",
+        name = "零打擾",
+        subtitle = "直接連動 Pixel 控制中心最上方「⊖ 零打擾」按鈕雙向換桌布",
+        iconName = "DoNotDisturbOn",
+        colorHex = 0xFFEC4899,
+        dndMode = DndFilterMode.PRIORITY,
+        wallpaperTarget = WallpaperTarget.BOTH,
+        homeWallpaperUri = PresetWallpaperTheme.MIDNIGHT_SLEEP.id,
+        lockWallpaperUri = PresetWallpaperTheme.MIDNIGHT_SLEEP.id,
+        isBuiltInDefault = false,
+        isBuiltInPixelDnd = true,
+        embedInSystemModes = false
+    )
+
     fun focusModes(): List<FocusMode> = listOf(
         FocusMode(
             id = "default",
@@ -262,6 +279,7 @@ object DefaultSeeds {
             isBuiltInDefault = true,
             embedInSystemModes = false
         ),
+        pixelDndFocusMode(),
         FocusMode(
             id = "work",
             name = "工作專注",
