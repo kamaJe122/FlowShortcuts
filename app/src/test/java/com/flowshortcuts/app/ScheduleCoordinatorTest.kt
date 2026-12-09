@@ -1,13 +1,17 @@
 package com.flowshortcuts.app
 
+import com.flowshortcuts.app.engine.LocationScheduleEngine
 import com.flowshortcuts.app.engine.ScheduleCoordinator
 import com.flowshortcuts.app.model.AppPersistedState
 import com.flowshortcuts.app.model.FocusSchedule
+import com.flowshortcuts.app.model.ScheduleTriggerMode
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
 
@@ -66,6 +70,116 @@ class ScheduleCoordinatorTest {
     }
 
     @Test
+    fun locationOnlyScheduleAndExitHysteresisWorkProperly() {
+        // 東海高中附近座標 (約 25.0754, 121.4907), 半徑 250 公尺
+        val schoolLat = 25.0754
+        val schoolLon = 121.4907
+        val schoolSchedule = FocusSchedule(
+            name = "抵達東海高中",
+            focusModeId = "study",
+            triggerMode = ScheduleTriggerMode.LOCATION_ONLY,
+            locationName = "東海高中",
+            latitude = schoolLat,
+            longitude = schoolLon,
+            radiusMeters = 250,
+            enabled = true
+        )
+        val anyTime = LocalDateTime.of(2026, 12, 8, 14, 0)
+
+        // 1. 距離約 111 公尺 (往北 0.001 度緯度 ≈ 111.2m) -> 範圍內應命中
+        val insideLat = schoolLat + 0.0010
+        assertTrue(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = schoolSchedule,
+                now = anyTime,
+                currentLat = insideLat,
+                currentLon = schoolLon,
+                isAlreadyActiveMode = false
+            )
+        )
+
+        // 2. 距離約 556 公尺 (往北 0.005 度緯度) -> 範圍外不命中
+        val outsideLat = schoolLat + 0.0050
+        assertFalse(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = schoolSchedule,
+                now = anyTime,
+                currentLat = outsideLat,
+                currentLon = schoolLon,
+                isAlreadyActiveMode = false
+            )
+        )
+
+        // 3. 邊界防抖緩衝 (距離約 272 公尺：超過 250m，但小於 250+45=295m)
+        val boundaryLat = schoolLat + 0.00245
+        val boundaryDist = LocationScheduleEngine.distanceMetersBetween(
+            boundaryLat, schoolLon, schoolLat, schoolLon
+        )
+        assertTrue(boundaryDist in 251f..294f)
+        // 未啟用時進入需 <= 250m -> false
+        assertFalse(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = schoolSchedule,
+                now = anyTime,
+                currentLat = boundaryLat,
+                currentLon = schoolLon,
+                isAlreadyActiveMode = false
+            )
+        )
+        // 已啟用該模式時享有 +45m 防抖緩衝 -> true
+        assertTrue(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = schoolSchedule,
+                now = anyTime,
+                currentLat = boundaryLat,
+                currentLon = schoolLon,
+                isAlreadyActiveMode = true
+            )
+        )
+    }
+
+    @Test
+    fun timeAndLocationCompositeScheduleRequiresBothConditions() {
+        val compositeSchedule = FocusSchedule(
+            name = "上課時段在校園",
+            focusModeId = "study",
+            triggerMode = ScheduleTriggerMode.TIME_AND_LOCATION,
+            startHour = 8,
+            startMinute = 0,
+            endHour = 17,
+            endMinute = 0,
+            daysOfWeek = setOf(1, 2, 3, 4, 5),
+            locationName = "東海高中",
+            latitude = 25.0754,
+            longitude = 121.4907,
+            radiusMeters = 250,
+            enabled = true
+        )
+
+        // 週二 10:00 且位於校內 -> true
+        val tuesdayMorning = LocalDateTime.of(2026, 12, 8, 10, 0)
+        assertTrue(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = compositeSchedule,
+                now = tuesdayMorning,
+                currentLat = 25.0756,
+                currentLon = 121.4907
+            )
+        )
+
+        // 位於校內但已是晚上 20:00 -> false
+        val tuesdayNight = LocalDateTime.of(2026, 12, 8, 20, 0)
+        assertFalse(
+            ScheduleCoordinator.isScheduleMatchedAt(
+                schedule = compositeSchedule,
+                now = tuesdayNight,
+                currentLat = 25.0756,
+                currentLon = 121.4907
+            )
+        )
+    }
+
+    @Test
     fun persistedStateSerializesAndDeserializesCleanly() {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         val original = AppPersistedState()
@@ -77,10 +191,11 @@ class ScheduleCoordinatorTest {
         assertEquals(4, decoded.systemModeMappings.size)
         assertEquals(true, decoded.embedModesInAndroidSystem)
 
-        // 確認舊版 v1.0 JSON 升級至 v1.1 時會自動填入預設 Pixel 數位健康對應表
+        // 確認舊版 v1.0 JSON 升級至 v1.3 時會自動填入預設 Pixel 數位健康對應表與新定位欄位預設值
         val legacyJson = """{"activeFocusModeId":"work"}"""
         val upgraded = json.decodeFromString<AppPersistedState>(legacyJson)
         assertEquals("work", upgraded.activeFocusModeId)
         assertEquals(4, upgraded.systemModeMappings.size)
+        assertNull(upgraded.lastKnownLat)
     }
 }

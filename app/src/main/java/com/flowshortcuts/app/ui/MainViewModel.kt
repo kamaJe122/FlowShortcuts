@@ -9,9 +9,12 @@ import com.flowshortcuts.app.data.AppRepository
 import com.flowshortcuts.app.engine.AppUpdater
 import com.flowshortcuts.app.engine.FocusModeManager
 import com.flowshortcuts.app.engine.LauncherPinHelper
+import com.flowshortcuts.app.engine.LiveLocationSnapshot
+import com.flowshortcuts.app.engine.LocationScheduleEngine
 import com.flowshortcuts.app.engine.OtaReleaseInfo
 import com.flowshortcuts.app.engine.PermissionHealth
 import com.flowshortcuts.app.engine.PixelSystemModesBridge
+import com.flowshortcuts.app.engine.PlaceCandidate
 import com.flowshortcuts.app.engine.ScheduleCoordinator
 import com.flowshortcuts.app.engine.ShortcutRunner
 import com.flowshortcuts.app.engine.StepExecutionProgress
@@ -80,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _otaState = MutableStateFlow(OtaUiState())
     val otaState: StateFlow<OtaUiState> = _otaState.asStateFlow()
 
+    private val _locatingInProgress = MutableStateFlow(false)
+    val locatingInProgress: StateFlow<Boolean> = _locatingInProgress.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -92,12 +98,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissions() {
-        val prevDnd = _permissions.value.dndGranted
+        val prev = _permissions.value
         val latest = SystemPermissionHelper.checkAll(appContext)
         _permissions.value = latest
-        if (!prevDnd && latest.dndGranted) {
+        if (!prev.dndGranted && latest.dndGranted) {
             viewModelScope.launch(Dispatchers.IO) {
                 PixelSystemModesBridge.syncModesToAndroidSystem(appContext)
+            }
+        }
+        if (!prev.foregroundLocationGranted && latest.foregroundLocationGranted) {
+            viewModelScope.launch(Dispatchers.IO) {
+                LocationScheduleEngine.syncSystemLocationSubscription(appContext)
             }
         }
         // 若使用者剛從「允許安裝未知應用程式」授權頁返回，自動接續開啟 APK 安裝視窗！
@@ -205,13 +216,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveSchedule(schedule: FocusSchedule) {
         viewModelScope.launch {
             repo.upsertSchedule(schedule)
-            ScheduleCoordinator.evaluateCurrentSchedules(
+            val summary = ScheduleCoordinator.evaluateCurrentSchedules(
                 context = appContext,
                 source = "儲存排程即時檢查",
                 revertIfNoneActive = false
             )
             postMessage(
-                if (schedule.enabled) "已啟用排程「${schedule.name}」並設定系統鬧鐘"
+                if (schedule.enabled) "已啟用排程「${schedule.name}」• $summary"
                 else "已儲存排程「${schedule.name}」"
             )
         }
@@ -235,6 +246,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repo.deleteSchedule(scheduleId)
             ScheduleCoordinator.syncAllAlarms(appContext)
             postMessage("已刪除排程")
+        }
+    }
+
+    /**
+     * 一鍵執行「即時 GPS 定位 ＋ 確認並自動切換現在符合的專注模式」！
+     */
+    fun checkLocationAndConfirmModeNow() {
+        if (_locatingInProgress.value) return
+        _locatingInProgress.value = true
+        viewModelScope.launch {
+            try {
+                val locRes = LocationScheduleEngine.fetchCurrentLocation(appContext)
+                locRes.onSuccess { snap ->
+                    val summary = ScheduleCoordinator.evaluateCurrentSchedules(
+                        context = appContext,
+                        source = "手動即時定位確認",
+                        revertIfNoneActive = true,
+                        overrideLat = snap.latitude,
+                        overrideLon = snap.longitude
+                    )
+                    postMessage("📍 定位成功 (${snap.addressLabel})：$summary")
+                }.onFailure { err ->
+                    postMessage("定位失敗：${err.message}")
+                }
+            } finally {
+                _locatingInProgress.value = false
+            }
+        }
+    }
+
+    fun fetchGpsForScheduleEditor(onSuccess: (LiveLocationSnapshot) -> Unit) {
+        if (_locatingInProgress.value) return
+        _locatingInProgress.value = true
+        viewModelScope.launch {
+            try {
+                LocationScheduleEngine.fetchCurrentLocation(appContext)
+                    .onSuccess { snap ->
+                        onSuccess(snap)
+                        postMessage("已帶入目前 GPS 位置：${snap.addressLabel}")
+                    }
+                    .onFailure { err ->
+                        postMessage("取得目前位置失敗：${err.message}")
+                    }
+            } finally {
+                _locatingInProgress.value = false
+            }
+        }
+    }
+
+    fun searchPlacesForEditor(
+        query: String,
+        onResult: (List<PlaceCandidate>) -> Unit
+    ) {
+        viewModelScope.launch {
+            LocationScheduleEngine.searchPlacesByName(appContext, query)
+                .onSuccess { list ->
+                    onResult(list)
+                    if (list.isEmpty()) {
+                        postMessage("找不到符合「$query」的地點，可改按「抓取目前 GPS 位置」或輸入詳細地址")
+                    }
+                }
+                .onFailure { err ->
+                    postMessage("搜尋失敗：${err.message}")
+                }
         }
     }
 

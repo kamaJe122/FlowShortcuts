@@ -19,10 +19,36 @@ data class PermissionHealth(
     val exactAlarmGranted: Boolean,
     val notificationsGranted: Boolean,
     val batteryUnrestricted: Boolean,
-    val writeSettingsGranted: Boolean
+    val writeSettingsGranted: Boolean,
+    val foregroundLocationGranted: Boolean,
+    val backgroundLocationGranted: Boolean
 )
 
 object SystemPermissionHelper {
+
+    fun hasForegroundLocation(context: Context): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun hasBackgroundLocation(context: Context): Boolean {
+        if (!hasForegroundLocation(context)) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
 
     fun checkAll(context: Context): PermissionHealth {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -47,6 +73,8 @@ object SystemPermissionHelper {
         }
         val batteryOk = pm.isIgnoringBatteryOptimizations(context.packageName)
         val writeSettingsOk = Settings.System.canWrite(context)
+        val fgLocOk = hasForegroundLocation(context)
+        val bgLocOk = hasBackgroundLocation(context)
 
         return PermissionHealth(
             dndGranted = dndOk,
@@ -54,7 +82,9 @@ object SystemPermissionHelper {
             exactAlarmGranted = exactAlarmOk,
             notificationsGranted = notifOk,
             batteryUnrestricted = batteryOk,
-            writeSettingsGranted = writeSettingsOk
+            writeSettingsGranted = writeSettingsOk,
+            foregroundLocationGranted = fgLocOk,
+            backgroundLocationGranted = bgLocOk
         )
     }
 

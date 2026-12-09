@@ -470,8 +470,44 @@ fun SettingsAndLogsScreen(
             )
         }
         item {
+            val locPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                viewModel.refreshPermissions()
+            }
+            val bgLocLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) {
+                viewModel.refreshPermissions()
+            }
+
             PermissionCheckRow(
-                title = "6. 修改系統設定權限 (選用)",
+                title = "6. 即時定位與背景地點排程權限 (Location)",
+                description = if (permissions.foregroundLocationGranted && !permissions.backgroundLocationGranted) {
+                    "已取得基本定位！點右方按鈕可進一步開啟「一律允許」，讓手機放在口袋移動時也能自動進出地點換桌布"
+                } else {
+                    "供「即時定位確認模式」與「抵達/離開指定地點（如學校、公司）自動切換專注桌布」使用"
+                },
+                granted = permissions.foregroundLocationGranted && permissions.backgroundLocationGranted,
+                onAction = {
+                    if (!permissions.foregroundLocationGranted) {
+                        locPermLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        bgLocLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    } else {
+                        SystemPermissionHelper.openAppDetails(context)
+                    }
+                }
+            )
+        }
+        item {
+            PermissionCheckRow(
+                title = "7. 修改系統設定權限 (選用)",
                 description = "供捷徑中的「調整螢幕亮度」動作積木使用",
                 granted = permissions.writeSettingsGranted,
                 onAction = { SystemPermissionHelper.openWriteSettings(context) }

@@ -98,6 +98,31 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                         ScheduleCoordinator.syncAllAlarms(appContext)
                     }
 
+                    ACTION_LOCATION_UPDATED -> {
+                        val loc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(
+                                android.location.LocationManager.KEY_LOCATION_CHANGED,
+                                android.location.Location::class.java
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra(android.location.LocationManager.KEY_LOCATION_CHANGED)
+                        }
+                        if (loc != null) {
+                            val label = com.flowshortcuts.app.engine.LocationScheduleEngine
+                                .reverseGeocodeLabel(appContext, loc.latitude, loc.longitude)
+                            AppRepository.getInstance(appContext)
+                                .saveLastKnownLocation(loc.latitude, loc.longitude, label)
+                            ScheduleCoordinator.evaluateCurrentSchedules(
+                                context = appContext,
+                                source = "即時定位自動確認",
+                                revertIfNoneActive = true,
+                                overrideLat = loc.latitude,
+                                overrideLon = loc.longitude
+                            )
+                        }
+                    }
+
                     Intent.ACTION_BOOT_COMPLETED,
                     Intent.ACTION_LOCKED_BOOT_COMPLETED,
                     Intent.ACTION_MY_PACKAGE_REPLACED,
@@ -124,6 +149,7 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_EVALUATE_SCHEDULES = "com.flowshortcuts.app.ACTION_EVALUATE_SCHEDULES"
+        const val ACTION_LOCATION_UPDATED = "com.flowshortcuts.app.ACTION_LOCATION_UPDATED"
         const val ACTION_RUN_TIME_AUTOMATION = "com.flowshortcuts.app.ACTION_RUN_TIME_AUTOMATION"
         const val ACTION_DEACTIVATE_FOCUS = "com.flowshortcuts.app.ACTION_DEACTIVATE_FOCUS"
         const val EXTRA_AUTOMATION_ID = "extra_automation_id"

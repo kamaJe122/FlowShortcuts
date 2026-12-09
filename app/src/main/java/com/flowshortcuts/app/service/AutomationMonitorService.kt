@@ -64,13 +64,22 @@ class AutomationMonitorService : Service() {
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val fgsTypes = if (com.flowshortcuts.app.engine.SystemPermissionHelper.hasForegroundLocation(this)) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
             startForeground(
                 NotificationChannels.NOTIF_ID_MONITOR_SERVICE,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                fgsTypes
             )
         } else {
             startForeground(NotificationChannels.NOTIF_ID_MONITOR_SERVICE, notification)
+        }
+
+        serviceScope.launch {
+            com.flowshortcuts.app.engine.LocationScheduleEngine.syncSystemLocationSubscription(applicationContext)
         }
 
         val filter = IntentFilter().apply {

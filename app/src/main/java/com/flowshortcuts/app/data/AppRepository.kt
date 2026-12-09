@@ -196,6 +196,17 @@ class AppRepository private constructor(private val appContext: Context) {
         updateState { it.copy(backgroundMonitorEnabled = enabled) }
     }
 
+    suspend fun saveLastKnownLocation(lat: Double, lon: Double, label: String) {
+        updateState {
+            it.copy(
+                lastKnownLat = lat,
+                lastKnownLon = lon,
+                lastKnownLocationLabel = label,
+                lastLocationCheckMillis = System.currentTimeMillis()
+            )
+        }
+    }
+
     suspend fun appendLog(source: String, title: String, detail: String, success: Boolean = true) {
         val entry = ExecutionLog(
             source = source,

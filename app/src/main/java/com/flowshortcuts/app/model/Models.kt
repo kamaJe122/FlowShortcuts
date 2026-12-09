@@ -113,19 +113,43 @@ data class FocusMode(
 )
 
 @Serializable
+enum class ScheduleTriggerMode(val label: String, val shortTag: String) {
+    TIME_ONLY("時間排程", "時間"),
+    LOCATION_ONLY("即時定位排程", "定位"),
+    TIME_AND_LOCATION("時間 ＋ 定位雙重確認", "時間+定位")
+}
+
+@Serializable
 data class FocusSchedule(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val focusModeId: String,
+    val triggerMode: ScheduleTriggerMode = ScheduleTriggerMode.TIME_ONLY,
     val startHour: Int = 9,
     val startMinute: Int = 0,
     val endHour: Int = 18,
     val endMinute: Int = 0,
     /** 1 = 週一, 2 = 週二 ... 7 = 週日 (對應 java.time.DayOfWeek.value) */
     val daysOfWeek: Set<Int> = setOf(1, 2, 3, 4, 5),
+    /** 地點定位排程參數 */
+    val locationName: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radiusMeters: Int = 250,
     val enabled: Boolean = true,
     val revertToDefaultOnEnd: Boolean = true
-)
+) {
+    val usesTime: Boolean
+        get() = triggerMode == ScheduleTriggerMode.TIME_ONLY ||
+            triggerMode == ScheduleTriggerMode.TIME_AND_LOCATION
+
+    val usesLocation: Boolean
+        get() = triggerMode == ScheduleTriggerMode.LOCATION_ONLY ||
+            triggerMode == ScheduleTriggerMode.TIME_AND_LOCATION
+
+    val hasValidCoordinates: Boolean
+        get() = latitude != null && longitude != null
+}
 
 @Serializable
 enum class ActionType(
@@ -246,6 +270,10 @@ data class AppPersistedState(
     val automations: List<AutomationRule> = DefaultSeeds.automations(),
     val systemModeMappings: List<SystemModeMapping> = DefaultSeeds.systemModeMappings(),
     val recentSystemSignals: List<String> = emptyList(),
+    val lastKnownLat: Double? = null,
+    val lastKnownLon: Double? = null,
+    val lastKnownLocationLabel: String? = null,
+    val lastLocationCheckMillis: Long = 0L,
     val logs: List<ExecutionLog> = emptyList()
 )
 

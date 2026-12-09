@@ -28,9 +28,15 @@
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- 背景自動化監聽服務 (充電/低電量/勿擾連動) -->
+    <!-- 背景自動化監聽服務 (充電/低電量/勿擾連動/即時定位排程) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!-- 地點定位排程與即時位置確認權限 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <!-- 桌面捷徑釘選與 App 內一鍵下載安裝更新 -->
     <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
@@ -38,6 +44,9 @@
 
     <uses-feature
         android:name="android.hardware.camera.flash"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
         android:required="false" />
 
     <!-- Android 11+ 允許讀取可啟動的 App 清單與語音合成 TTS 服務 -->
@@ -104,6 +113,7 @@
                 <action android:name="android.app.action.CONSOLIDATED_NOTIFICATION_POLICY_CHANGED" />
                 <action android:name="android.app.action.NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED" />
                 <action android:name="com.flowshortcuts.app.ACTION_EVALUATE_SCHEDULES" />
+                <action android:name="com.flowshortcuts.app.ACTION_LOCATION_UPDATED" />
                 <action android:name="com.flowshortcuts.app.ACTION_RUN_TIME_AUTOMATION" />
                 <action android:name="com.flowshortcuts.app.ACTION_DEACTIVATE_FOCUS" />
             </intent-filter>
@@ -120,15 +130,15 @@
             </intent-filter>
         </service>
 
-        <!-- 背景動態觸發器監聽服務 (充電、電量、系統勿擾雙向同步) -->
+        <!-- 背景動態觸發器監聽服務 (充電、電量、系統勿擾雙向同步、即時定位監測) -->
         <service
             android:name=".service.AutomationMonitorService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|location">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Monitors device power, battery, and Do Not Disturb changes to run user-configured Shortcuts and Focus Mode wallpaper automations." />
+                android:value="Monitors device power, battery, location geofences, and Do Not Disturb changes to run user-configured Shortcuts and Focus Mode wallpaper automations." />
         </service>
 
         <!-- Android 下拉控制中心快速設定磁貼 (Quick Settings Tile) -->

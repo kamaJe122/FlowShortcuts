@@ -1,5 +1,7 @@
 package com.flowshortcuts.app.ui.screens
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -33,21 +35,26 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,7 +88,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flowshortcuts.app.engine.LocationScheduleEngine
 import com.flowshortcuts.app.engine.PermissionHealth
+import com.flowshortcuts.app.engine.PlaceCandidate
 import com.flowshortcuts.app.engine.ScheduleCoordinator
 import com.flowshortcuts.app.engine.SystemPermissionHelper
 import com.flowshortcuts.app.engine.WallpaperController
@@ -90,6 +100,7 @@ import com.flowshortcuts.app.model.DndFilterMode
 import com.flowshortcuts.app.model.FocusMode
 import com.flowshortcuts.app.model.FocusSchedule
 import com.flowshortcuts.app.model.PresetWallpaperTheme
+import com.flowshortcuts.app.model.ScheduleTriggerMode
 import com.flowshortcuts.app.model.Shortcut
 import com.flowshortcuts.app.model.WallpaperTarget
 import com.flowshortcuts.app.ui.MainViewModel
@@ -111,6 +122,16 @@ fun FocusScreen(
     val context = LocalContext.current
     var editingMode by remember { mutableStateOf<FocusMode?>(null) }
     var editingSchedule by remember { mutableStateOf<FocusSchedule?>(null) }
+    val locating by viewModel.locatingInProgress.collectAsStateWithLifecycle()
+
+    val quickLocatePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grantedMap ->
+        viewModel.refreshPermissions()
+        if (grantedMap.values.any { it }) {
+            viewModel.checkLocationAndConfirmModeNow()
+        }
+    }
 
     val activeMode = state.focusModes.firstOrNull { it.id == state.activeFocusModeId }
         ?: state.focusModes.first()
@@ -151,7 +172,7 @@ fun FocusScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "專注模式與專屬桌布",
                         style = MaterialTheme.typography.titleMedium,
@@ -181,7 +202,7 @@ fun FocusScreen(
             }
         }
 
-        // 4. 專注模式雙欄/單欄高資訊密度卡片列表
+        // 4. 專注模式卡片列表
         items(state.focusModes, key = { it.id }) { mode ->
             FocusModeRowCard(
                 mode = mode,
@@ -192,44 +213,112 @@ fun FocusScreen(
             )
         }
 
-        // 5. 專注排程標題 + 新增排程按鈕
+        // 5. 專注排程標題 + 即時定位確認模式 + 新增排程按鈕
         item {
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column {
                     Text(
-                        text = "自動切換時間排程",
+                        text = "自動切換排程（時間 ＆ 即時定位）",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "設定幾點到幾點自動套用哪個專注模式與桌布（支援跨午夜）",
+                        text = "支援設定「時間區間」、「GPS 地點圍欄」或「時間＋定位雙重確認」，進出範圍自動換模式與桌布",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(
-                    onClick = {
-                        editingSchedule = FocusSchedule(
-                            name = "新專注排程",
-                            focusModeId = state.focusModes.firstOrNull { !it.isBuiltInDefault }?.id ?: "work",
-                            startHour = 9,
-                            startMinute = 0,
-                            endHour = 18,
-                            endMinute = 0,
-                            daysOfWeek = setOf(1, 2, 3, 4, 5),
-                            enabled = true
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("新增排程")
+                    FilledTonalButton(
+                        onClick = {
+                            if (permissions.foregroundLocationGranted) {
+                                viewModel.checkLocationAndConfirmModeNow()
+                            } else {
+                                quickLocatePermLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        enabled = !locating,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (locating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.MyLocation,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (locating) "正在即時定位..." else "即時定位確認模式", fontSize = 13.sp)
+                    }
+
+                    Button(
+                        onClick = {
+                            editingSchedule = FocusSchedule(
+                                name = "新定位 / 時間排程",
+                                focusModeId = state.focusModes.firstOrNull {
+                                    !it.isBuiltInDefault && !it.isBuiltInPixelDnd
+                                }?.id ?: "work",
+                                triggerMode = ScheduleTriggerMode.LOCATION_ONLY,
+                                radiusMeters = 250,
+                                startHour = 8,
+                                startMinute = 0,
+                                endHour = 17,
+                                endMinute = 30,
+                                daysOfWeek = setOf(1, 2, 3, 4, 5),
+                                enabled = true
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("新增排程", fontSize = 13.sp)
+                    }
+                }
+
+                if (!state.lastKnownLocationLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "最近確認定位：${state.lastKnownLocationLabel}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -240,6 +329,8 @@ fun FocusScreen(
             ScheduleItemCard(
                 schedule = schedule,
                 linkedMode = linkedMode,
+                lastKnownLat = state.lastKnownLat,
+                lastKnownLon = state.lastKnownLon,
                 onToggle = { enabled -> viewModel.toggleSchedule(schedule, enabled) },
                 onEdit = { editingSchedule = schedule },
                 onDelete = { viewModel.deleteSchedule(schedule.id) }
@@ -267,11 +358,14 @@ fun FocusScreen(
         )
     }
 
-    // 排程編輯 BottomSheet
+    // 排程編輯 BottomSheet (支援時間、即時定位、時間+定位)
     editingSchedule?.let { sched ->
         ScheduleEditorSheet(
             initialSchedule = sched,
             focusModes = state.focusModes.filterNot { it.isBuiltInDefault },
+            permissions = permissions,
+            locating = locating,
+            viewModel = viewModel,
             onDismiss = { editingSchedule = null },
             onSave = { updated ->
                 viewModel.saveSchedule(updated)
@@ -615,6 +709,8 @@ private fun FocusModeRowCard(
 private fun ScheduleItemCard(
     schedule: FocusSchedule,
     linkedMode: FocusMode?,
+    lastKnownLat: Double?,
+    lastKnownLon: Double?,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
@@ -624,6 +720,23 @@ private fun ScheduleItemCard(
     val endStr = String.format(Locale.US, "%02d:%02d", schedule.endHour, schedule.endMinute)
     val isOvernight = (schedule.startHour * 60 + schedule.startMinute) >=
         (schedule.endHour * 60 + schedule.endMinute)
+
+    val liveDistanceMeters: Float? = if (
+        schedule.usesLocation &&
+        schedule.latitude != null &&
+        schedule.longitude != null &&
+        lastKnownLat != null &&
+        lastKnownLon != null
+    ) {
+        LocationScheduleEngine.distanceMetersBetween(
+            lastKnownLat,
+            lastKnownLon,
+            schedule.latitude,
+            schedule.longitude
+        )
+    } else {
+        null
+    }
 
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -652,28 +765,91 @@ private fun ScheduleItemCard(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = schedule.triggerMode.shortTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = schedule.name,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = "$startStr  →  $endStr",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        if (isOvernight) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "跨午夜至隔日",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
-                                modifier = Modifier.padding(bottom = 4.dp)
+
+                    if (schedule.usesLocation) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (schedule.hasValidCoordinates) {
+                                    "${schedule.locationName.ifBlank { "自訂定位點" }}（半徑 ${schedule.radiusMeters}m）"
+                                } else {
+                                    "尚未設定座標（點此設定地點）"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (liveDistanceMeters != null) {
+                            val inside = liveDistanceMeters <= schedule.radiusMeters
+                            val distText = if (liveDistanceMeters >= 1000f) {
+                                String.format(Locale.US, "%.1f 公里", liveDistanceMeters / 1000f)
+                            } else {
+                                "${liveDistanceMeters.toInt()} 公尺"
+                            }
+                            Text(
+                                text = if (inside) {
+                                    "🟢 目前位於範圍內（距離 $distText）"
+                                } else {
+                                    "⚪ 目前在範圍外（距離 $distText）"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (inside) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (inside) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+
+                    if (schedule.usesTime) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "$startStr  →  $endStr",
+                                style = if (schedule.usesLocation) {
+                                    MaterialTheme.typography.titleMedium
+                                } else {
+                                    MaterialTheme.typography.headlineSmall
+                                },
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            if (isOvernight) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "跨午夜至隔日",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -684,33 +860,41 @@ private fun ScheduleItemCard(
                 )
             }
 
-            // 星期一 ～ 星期日 標籤列 + 刪除按鈕
+            // 星期列 (若含時間條件) + 刪除按鈕
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val dayLabels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    dayLabels.forEach { (dayNum, text) ->
-                        val selected = dayNum in schedule.daysOfWeek
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .background(
-                                    if (selected) accent else MaterialTheme.colorScheme.surfaceVariant,
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = text,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                if (schedule.usesTime) {
+                    val dayLabels = listOf(1 to "一", 2 to "二", 3 to "三", 4 to "四", 5 to "五", 6 to "六", 7 to "日")
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        dayLabels.forEach { (dayNum, text) ->
+                            val selected = dayNum in schedule.daysOfWeek
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .background(
+                                        if (selected) accent else MaterialTheme.colorScheme.surfaceVariant,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = text,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
+                } else {
+                    Text(
+                        text = if (schedule.revertToDefaultOnEnd) "離開範圍自動還原日常" else "僅進入範圍時切換",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
@@ -1212,6 +1396,9 @@ private fun ShortcutLinkDropdown(
 private fun ScheduleEditorSheet(
     initialSchedule: FocusSchedule,
     focusModes: List<FocusMode>,
+    permissions: PermissionHealth,
+    locating: Boolean,
+    viewModel: MainViewModel,
     onDismiss: () -> Unit,
     onSave: (FocusSchedule) -> Unit,
     onDelete: () -> Unit
@@ -1219,15 +1406,52 @@ private fun ScheduleEditorSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(initialSchedule.name) }
     var focusModeId by remember { mutableStateOf(initialSchedule.focusModeId) }
+    var triggerMode by remember { mutableStateOf(initialSchedule.triggerMode) }
+
     var startHour by remember { mutableIntStateOf(initialSchedule.startHour) }
     var startMinute by remember { mutableIntStateOf(initialSchedule.startMinute) }
     var endHour by remember { mutableIntStateOf(initialSchedule.endHour) }
     var endMinute by remember { mutableIntStateOf(initialSchedule.endMinute) }
     var daysOfWeek by remember { mutableStateOf(initialSchedule.daysOfWeek) }
+
+    var locationName by remember { mutableStateOf(initialSchedule.locationName) }
+    var latitudeText by remember { mutableStateOf(initialSchedule.latitude?.toString().orEmpty()) }
+    var longitudeText by remember { mutableStateOf(initialSchedule.longitude?.toString().orEmpty()) }
+    var radiusSlider by remember { mutableFloatStateOf(initialSchedule.radiusMeters.toFloat()) }
+
+    var searchQuery by remember { mutableStateOf(initialSchedule.locationName) }
+    var searchResults by remember { mutableStateOf<List<PlaceCandidate>>(emptyList()) }
+
     var revertToDefault by remember { mutableStateOf(initialSchedule.revertToDefaultOnEnd) }
 
     var pickingStartTime by remember { mutableStateOf(false) }
     var pickingEndTime by remember { mutableStateOf(false) }
+
+    val editorLocPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grantedMap ->
+        viewModel.refreshPermissions()
+        if (grantedMap.values.any { it }) {
+            viewModel.fetchGpsForScheduleEditor { snap ->
+                latitudeText = String.format(Locale.US, "%.6f", snap.latitude)
+                longitudeText = String.format(Locale.US, "%.6f", snap.longitude)
+                if (locationName.isBlank()) {
+                    locationName = snap.addressLabel
+                }
+            }
+        }
+    }
+
+    val bgLocPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshPermissions()
+    }
+
+    val usesTime = triggerMode == ScheduleTriggerMode.TIME_ONLY ||
+        triggerMode == ScheduleTriggerMode.TIME_AND_LOCATION
+    val usesLocation = triggerMode == ScheduleTriggerMode.LOCATION_ONLY ||
+        triggerMode == ScheduleTriggerMode.TIME_AND_LOCATION
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1238,10 +1462,10 @@ private fun ScheduleEditorSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
             Text(
-                text = "設定專注模式時間排程",
+                text = "設定自動切換排程（時間 ＆ 即時定位）",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -1249,12 +1473,39 @@ private fun ScheduleEditorSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("排程名稱（例如：平日上班、夜間睡眠）") },
+                label = { Text("排程名稱（例如：抵達東海高中、平日上班）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text("要切換的目標專注模式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            // 1. 排程觸發方式
+            Text("1. 選擇排程觸發方式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ScheduleTriggerMode.entries.forEach { tm ->
+                    FilterChip(
+                        selected = triggerMode == tm,
+                        onClick = { triggerMode = tm },
+                        label = { Text(tm.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (tm == ScheduleTriggerMode.TIME_ONLY) {
+                                    Icons.Rounded.Schedule
+                                } else {
+                                    Icons.Rounded.LocationOn
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                }
+            }
+
+            // 2. 目標專注模式
+            Text("2. 確認符合時要切換的專注模式", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1262,7 +1513,12 @@ private fun ScheduleEditorSheet(
                 focusModes.forEach { mode ->
                     FilterChip(
                         selected = focusModeId == mode.id,
-                        onClick = { focusModeId = mode.id },
+                        onClick = {
+                            focusModeId = mode.id
+                            if (name == "新定位 / 時間排程") {
+                                name = "${mode.name}排程"
+                            }
+                        },
                         label = { Text(mode.name) },
                         leadingIcon = {
                             Icon(iconByName(mode.iconName), contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1271,84 +1527,250 @@ private fun ScheduleEditorSheet(
                 }
             }
 
-            // 起訖時間選擇器按鈕
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            // 3. 即時定位與地理圍欄設定區塊
+            if (usesLocation) {
                 Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { pickingStartTime = true },
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("開始時間", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = String.format(Locale.US, "%02d:%02d", startHour, startMinute),
-                            style = MaterialTheme.typography.headlineMedium,
+                            text = "📍 地點座標與感應範圍設定",
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                }
 
-                Card(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { pickingEndTime = true },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("結束時間", style = MaterialTheme.typography.labelMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = String.format(Locale.US, "%02d:%02d", endHour, endMinute),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // 星期幾快速預設 + 個別點選
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("重複星期", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { daysOfWeek = setOf(1, 2, 3, 4, 5) }) { Text("平日") }
-                    TextButton(onClick = { daysOfWeek = setOf(6, 7) }) { Text("週末") }
-                    TextButton(onClick = { daysOfWeek = setOf(1, 2, 3, 4, 5, 6, 7) }) { Text("每天") }
-                }
-            }
-
-            val dayLabels = listOf(1 to "週一", 2 to "週二", 3 to "週三", 4 to "週四", 5 to "週五", 6 to "週六", 7 to "週日")
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                dayLabels.forEach { (d, label) ->
-                    val checked = d in daysOfWeek
-                    FilterChip(
-                        selected = checked,
-                        onClick = {
-                            daysOfWeek = if (checked && daysOfWeek.size > 1) {
-                                daysOfWeek - d
+                        Button(
+                            onClick = {
+                                if (permissions.foregroundLocationGranted) {
+                                    viewModel.fetchGpsForScheduleEditor { snap ->
+                                        latitudeText = String.format(Locale.US, "%.6f", snap.latitude)
+                                        longitudeText = String.format(Locale.US, "%.6f", snap.longitude)
+                                        locationName = snap.addressLabel
+                                    }
+                                } else {
+                                    editorLocPermLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !locating,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (locating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
                             } else {
-                                daysOfWeek + d
+                                Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
-                        },
-                        label = { Text(label) }
-                    )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (locating) "正在取得 GPS 座標..." else "一鍵抓取我目前所在的 GPS 位置")
+                        }
+
+                        // 搜尋地點名稱或地址
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                label = { Text("或輸入地點名稱搜尋（如：東海高中）") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.searchPlacesForEditor(searchQuery) { list ->
+                                        searchResults = list
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("搜尋")
+                            }
+                        }
+
+                        if (searchResults.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "點選下方搜尋結果直接套用座標：",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                searchResults.forEach { place ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                locationName = place.title
+                                                latitudeText = String.format(Locale.US, "%.6f", place.latitude)
+                                                longitudeText = String.format(Locale.US, "%.6f", place.longitude)
+                                                searchResults = emptyList()
+                                            }
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(place.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Text(
+                                                text = place.address,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = locationName,
+                            onValueChange = { locationName = it },
+                            label = { Text("地點顯示名稱（如：東海高中、公司、住家）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = latitudeText,
+                                onValueChange = { latitudeText = it },
+                                label = { Text("緯度 Latitude") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = longitudeText,
+                                onValueChange = { longitudeText = it },
+                                label = { Text("經度 Longitude") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Text(
+                            text = "判定進入範圍半徑：${radiusSlider.toInt()} 公尺",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Slider(
+                            value = radiusSlider,
+                            onValueChange = { radiusSlider = it },
+                            valueRange = 60f..1500f
+                        )
+
+                        if (permissions.foregroundLocationGranted &&
+                            !permissions.backgroundLocationGranted &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    bgLocPermLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("建議開啟「一律允許」背景定位（口袋待機也能進出自動換桌布）", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. 起訖時間與星期設定區塊
+            if (usesTime) {
+                HorizontalDivider()
+                Text("🕒 時間區間與星期設定", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { pickingStartTime = true },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("開始時間", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = String.format(Locale.US, "%02d:%02d", startHour, startMinute),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { pickingEndTime = true },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("結束時間", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = String.format(Locale.US, "%02d:%02d", endHour, endMinute),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("重複星期", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { daysOfWeek = setOf(1, 2, 3, 4, 5) }) { Text("平日") }
+                        TextButton(onClick = { daysOfWeek = setOf(6, 7) }) { Text("週末") }
+                        TextButton(onClick = { daysOfWeek = setOf(1, 2, 3, 4, 5, 6, 7) }) { Text("每天") }
+                    }
+                }
+
+                val dayLabels = listOf(1 to "週一", 2 to "週二", 3 to "週三", 4 to "週四", 5 to "週五", 6 to "週六", 7 to "週日")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    dayLabels.forEach { (d, label) ->
+                        val checked = d in daysOfWeek
+                        FilterChip(
+                            selected = checked,
+                            onClick = {
+                                daysOfWeek = if (checked && daysOfWeek.size > 1) {
+                                    daysOfWeek - d
+                                } else {
+                                    daysOfWeek + d
+                                }
+                            },
+                            label = { Text(label) }
+                        )
+                    }
                 }
             }
 
@@ -1358,14 +1780,30 @@ private fun ScheduleEditorSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("結束時自動還原「日常預設」桌布", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "排程結束時間一到，自動恢復日常桌布與一般通知",
+                        text = if (usesLocation) "離開地點範圍 / 結束時自動還原「日常預設」"
+                        else "結束時自動還原「日常預設」桌布",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "條件結束時，自動恢復日常桌布與一般通知",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(checked = revertToDefault, onCheckedChange = { revertToDefault = it })
+            }
+
+            val parsedLat = latitudeText.trim().toDoubleOrNull()
+            val parsedLon = longitudeText.trim().toDoubleOrNull()
+            val canSave = !usesLocation || (parsedLat != null && parsedLon != null)
+
+            if (usesLocation && !canSave) {
+                Text(
+                    text = "⚠️ 請先點擊上方「抓取目前 GPS 位置」或「搜尋地點」填入有效經緯度後再儲存",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
             }
 
             Row(
@@ -1381,16 +1819,24 @@ private fun ScheduleEditorSheet(
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("取消") }
                 Button(
+                    enabled = canSave,
                     onClick = {
                         onSave(
                             initialSchedule.copy(
-                                name = name.trim().ifBlank { "專注排程" },
+                                name = name.trim().ifBlank {
+                                    locationName.trim().ifBlank { "專注排程" }
+                                },
                                 focusModeId = focusModeId,
+                                triggerMode = triggerMode,
                                 startHour = startHour,
                                 startMinute = startMinute,
                                 endHour = endHour,
                                 endMinute = endMinute,
                                 daysOfWeek = daysOfWeek,
+                                locationName = locationName.trim(),
+                                latitude = parsedLat,
+                                longitude = parsedLon,
+                                radiusMeters = radiusSlider.toInt(),
                                 enabled = true,
                                 revertToDefaultOnEnd = revertToDefault
                             )
