@@ -414,6 +414,8 @@ fun SettingsAndLogsScreen(
             }
         }
 
+        item { GoogleMapsCard() }
+
         // 2. 系統權限檢查清單
         item {
             Spacer(Modifier.height(6.dp))

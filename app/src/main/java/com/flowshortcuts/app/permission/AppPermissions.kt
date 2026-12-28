@@ -53,12 +53,21 @@ object AppPermissions {
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             item("battery", "電池：不受省電限制", "手機休眠時，也能準時換桌布", now.batteryUnrestricted,
                 page = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
-            if (state.schedules.any { it.enabled && it.usesLocation }) {
-                item("location", "位置", "到了指定地點自動切換", now.foregroundLocationGranted,
+            val placeSchedule = state.schedules.any { it.enabled && it.usesLocation }
+            val hereShortcuts = state.shortcuts.filter { s -> s.actions.any { it.usesCurrentLocation } }.map { it.id }
+            // 專注模式或自動化會在沒打開 App 時跑捷徑
+            val hereInBackground = state.automations.any { it.enabled && it.runShortcutId in hereShortcuts } ||
+                state.focusModes.any { it.onEnterShortcutId in hereShortcuts || it.onExitShortcutId in hereShortcuts }
+            if (placeSchedule || hereShortcuts.isNotEmpty()) {
+                val why = listOfNotNull(
+                    "到了指定地點自動切換".takeIf { placeSchedule },
+                    "捷徑裡從現在位置查路程或天氣".takeIf { hereShortcuts.isNotEmpty() },
+                ).joinToString("、")
+                item("location", "位置", why, now.foregroundLocationGranted,
                     listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 // 手機規定要先允許「位置」，才能再要「一律允許」
-                if (now.foregroundLocationGranted && Build.VERSION.SDK_INT >= 29) {
-                    item("background", "位置：一律允許", "沒打開 App 時，也能依地點切換", now.backgroundLocationGranted,
+                if ((placeSchedule || hereInBackground) && now.foregroundLocationGranted && Build.VERSION.SDK_INT >= 29) {
+                    item("background", "位置：一律允許", "沒打開 App 時，也能" + (if (placeSchedule) "依地點切換" else "從現在位置查路程或天氣"), now.backgroundLocationGranted,
                         listOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
                 }
             }

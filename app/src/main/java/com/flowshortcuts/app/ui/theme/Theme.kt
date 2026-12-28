@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Directions
+import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
@@ -149,6 +151,8 @@ fun iconByName(name: String): ImageVector = when (name) {
     "Apps" -> Icons.Rounded.Apps
     "OpenInBrowser" -> Icons.Rounded.OpenInBrowser
     "CloudSync" -> Icons.Rounded.CloudSync
+    "Directions" -> Icons.Rounded.Directions
+    "Umbrella" -> Icons.Rounded.Umbrella
     "NotificationsActive" -> Icons.Rounded.NotificationsActive
     "ChatBubble" -> Icons.Rounded.ChatBubble
     "RecordVoiceOver" -> Icons.Rounded.RecordVoiceOver

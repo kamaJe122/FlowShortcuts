@@ -284,6 +284,17 @@ object ShortcutRunner {
                 performHttpRequest(urlStr, method, body)
             }
 
+            ActionType.GET_ROUTE -> GoogleMaps(context).wayText(
+                from = interpolateVariables(context, params["origin"].orEmpty(), lastOutput),
+                to = interpolateVariables(context, params["destination"].orEmpty(), lastOutput),
+                mode = TravelMode.of(params["mode"])
+            )
+
+            ActionType.GET_WEATHER -> GoogleMaps(context).weatherText(
+                where = interpolateVariables(context, params["place"].orEmpty(), lastOutput),
+                time = WeatherTime.of(params["time"])
+            )
+
             ActionType.SHOW_NOTIFICATION -> {
                 NotificationChannels.ensureCreated(context)
                 val title = interpolateVariables(
@@ -326,7 +337,7 @@ object ShortcutRunner {
                 val text = interpolateVariables(
                     context,
                     params["text"] ?: "捷徑已執行",
-                    lastOutput
+                    lastOutput.removeSuffix(GoogleMaps.CREDIT) // 來源用看的就好，不用唸
                 )
                 speakTextOnce(context, text)
             }
@@ -437,6 +448,11 @@ object ShortcutRunner {
 
             ConditionType.LAST_OUTPUT_CONTAINS -> {
                 lastOutput.contains(expected, ignoreCase = true)
+            }
+
+            ConditionType.LAST_NUMBER_ABOVE -> {
+                val threshold = expected.toDoubleOrNull() ?: return false
+                (GoogleMaps.firstNumber(lastOutput) ?: return false) > threshold
             }
         }
     }
