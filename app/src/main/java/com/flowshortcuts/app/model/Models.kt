@@ -169,6 +169,8 @@ enum class ActionType(
     LAUNCH_APP("開啟指定 App", "啟動與連線", "Apps", 0xFF10B981),
     OPEN_URL("開啟網址 / Deep Link", "啟動與連線", "OpenInBrowser", 0xFF0EA5E9),
     HTTP_REQUEST("發送 HTTP API 請求", "啟動與連線", "CloudSync", 0xFF06B6D4),
+    GET_ROUTE("查路程要多久", "Google 地圖", "Directions", 0xFF4285F4),
+    GET_WEATHER("查天氣與降雨機率", "Google 地圖", "Umbrella", 0xFF0284C7),
     SHOW_NOTIFICATION("發送自訂通知", "通知與文字", "NotificationsActive", 0xFFF43F5E),
     SHOW_TOAST("顯示底部提示訊息", "通知與文字", "ChatBubble", 0xFFA855F7),
     SPEAK_TEXT("語音朗讀文字 (TTS)", "通知與文字", "RecordVoiceOver", 0xFFF97316),
@@ -184,7 +186,8 @@ enum class ConditionType(val label: String, val valueHint: String) {
     IS_CHARGING("手機正在充電中", "不需填寫數值"),
     TIME_BETWEEN("目前時間介於區間 (HH:mm-HH:mm)", "例如：22:00-07:00"),
     ACTIVE_FOCUS_IS("目前專注模式 ID 為", "例如：work 或 sleep"),
-    LAST_OUTPUT_CONTAINS("上一步輸出包含關鍵字", "例如：200 或 ok")
+    LAST_OUTPUT_CONTAINS("上一步輸出包含關鍵字", "例如：200 或 ok"),
+    LAST_NUMBER_ABOVE("上一步的數字高於", "例如：30（路程幾分鐘，或降雨機率幾 %）")
 }
 
 @Serializable
@@ -192,7 +195,15 @@ data class ShortcutAction(
     val id: String = UUID.randomUUID().toString(),
     val type: ActionType,
     val params: Map<String, String> = emptyMap()
-)
+) {
+    /** 跑這一步時要不要讀現在位置（查路程沒填出發地、查天氣沒填地點） */
+    val usesCurrentLocation: Boolean
+        get() = when (type) {
+            ActionType.GET_ROUTE -> params["origin"].isNullOrBlank()
+            ActionType.GET_WEATHER -> params["place"].isNullOrBlank()
+            else -> false
+        }
+}
 
 @Serializable
 data class Shortcut(

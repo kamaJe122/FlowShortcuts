@@ -519,6 +519,8 @@ private fun createDefaultActionFor(type: ActionType): ShortcutAction {
         ActionType.LAUNCH_APP -> mapOf("packageName" to "com.android.settings", "appName" to "系統設定")
         ActionType.OPEN_URL -> mapOf("url" to "https://www.google.com")
         ActionType.HTTP_REQUEST -> mapOf("method" to "GET", "url" to "https://httpbin.org/get", "body" to "")
+        ActionType.GET_ROUTE -> mapOf("destination" to "", "origin" to "", "mode" to "DRIVE")
+        ActionType.GET_WEATHER -> mapOf("place" to "", "time" to "TODAY")
         ActionType.SHOW_NOTIFICATION -> mapOf(
             "title" to "捷徑提醒",
             "message" to "現在時間 {{time}}，電量 {{battery}}%"
@@ -848,6 +850,10 @@ private fun ActionStepEditorCard(
                     }
                 }
 
+                ActionType.GET_ROUTE -> RouteActionEditor(params, onUpdateParams)
+
+                ActionType.GET_WEATHER -> WeatherActionEditor(params, onUpdateParams)
+
                 ActionType.SHOW_NOTIFICATION -> {
                     OutlinedTextField(
                         value = params["title"].orEmpty(),
@@ -1092,7 +1098,7 @@ private fun BranchParamInput(
             OutlinedTextField(
                 value = param1,
                 onValueChange = onChangeParam1,
-                label = { Text("分支訊息內容（支援 {{battery}}、{{time}}）") },
+                label = { Text("分支訊息內容（支援 {{battery}}、{{time}}、{{last_output}}）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
