@@ -68,6 +68,7 @@ import com.flowshortcuts.app.model.AppPersistedState
 import com.flowshortcuts.app.model.ExecutionLog
 import com.flowshortcuts.app.model.FocusMode
 import com.flowshortcuts.app.model.SystemModeMapping
+import com.flowshortcuts.app.permission.AppPermissions
 import com.flowshortcuts.app.ui.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -512,6 +513,11 @@ fun SettingsAndLogsScreen(
                 granted = permissions.writeSettingsGranted,
                 onAction = { SystemPermissionHelper.openWriteSettings(context) }
             )
+        }
+        item {
+            OutlinedButton(onClick = { AppPermissions.open(context) }, modifier = Modifier.fillMaxWidth()) {
+                Text("查看全部權限（每次更新後會自動檢查）")
+            }
         }
 
         // 3. 執行紀錄標題
