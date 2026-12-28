@@ -65,7 +65,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.flowshortcuts.app.permission.AppPermissions
 import com.flowshortcuts.app.ui.MainViewModel
 import com.flowshortcuts.app.ui.OtaUiState
 import com.flowshortcuts.app.ui.ShortcutRunDialogState
@@ -75,6 +77,7 @@ import com.flowshortcuts.app.ui.screens.SettingsAndLogsScreen
 import com.flowshortcuts.app.ui.screens.ShortcutsScreen
 import com.flowshortcuts.app.ui.theme.FlowShortcutsTheme
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private enum class NavTab(val label: String, val icon: ImageVector) {
     FOCUS("專注桌布", Icons.Rounded.CenterFocusStrong),
@@ -91,6 +94,14 @@ class MainActivity : ComponentActivity() {
             FlowShortcutsTheme {
                 FlowShortcutsRoot()
             }
+        }
+    }
+
+    /** 每一版第一次打開時，把還沒開的權限一次列出來 */
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch {
+            if (AppPermissions.due(this@MainActivity) > 0) AppPermissions.open(this@MainActivity)
         }
     }
 }
